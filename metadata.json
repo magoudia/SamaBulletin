@@ -1,0 +1,8 @@
+{
+  "name": "SamaBulletin",
+  "description": "Plateforme SaaS multi-établissements de gestion des notes, calculs de moyennes et génération de bulletins PDF pour les collèges et lycées privés du Sénégal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
