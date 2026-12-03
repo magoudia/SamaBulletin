@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, KeyRound, PauseCircle, PlayCircle, Plus, X } from 'lucide-react';
+import { Building2, Download, Image as ImageIcon, KeyRound, PauseCircle, PlayCircle, Plus, X } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import type { SuperEtablissement } from '../types';
 
@@ -10,6 +10,7 @@ export const SuperAdminConsole: React.FC = () => {
   const [success, setSuccess] = useState('');
 
   const [showCreate, setShowCreate] = useState(false);
+  const [showPoster, setShowPoster] = useState(false);
   const [nom, setNom] = useState('');
   const [code, setCode] = useState('');
   const [adresse, setAdresse] = useState('');
@@ -124,14 +125,24 @@ export const SuperAdminConsole: React.FC = () => {
             Console éditeur : création, isolation des espaces, suspension et support technique.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowCreate(true)}
-          className="px-4 py-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          Nouvel établissement
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowPoster(true)}
+            className="px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <ImageIcon className="w-4 h-4" />
+            Affiche promo
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCreate(true)}
+            className="px-4 py-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            Nouvel établissement
+          </button>
+        </div>
       </div>
 
       {/* Summary metrics strip */}
@@ -423,6 +434,46 @@ export const SuperAdminConsole: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Promotional Poster Modal */}
+      {showPoster && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 w-full max-w-lg max-h-[92vh] overflow-y-auto p-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                Affiche publicitaire SamaBulletin
+              </h2>
+              <button type="button" onClick={() => setShowPoster(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="rounded-lg overflow-hidden border border-slate-200 bg-slate-50">
+              <img
+                src="/src/assets/images/affiche_pub_samabulletin_1796309077812.jpg"
+                alt="Affiche publicitaire SamaBulletin"
+                referrerPolicy="no-referrer"
+                className="w-full h-auto block"
+              />
+            </div>
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowPoster(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700"
+              >
+                Fermer
+              </button>
+              <a
+                href="/src/assets/images/affiche_pub_samabulletin_1796309077812.jpg"
+                download="Affiche_SamaBulletin.jpg"
+                className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center gap-2"
+              >
+                <Download className="w-4 h-4" />
+                Télécharger (.jpg)
+              </a>
+            </div>
           </div>
         </div>
       )}

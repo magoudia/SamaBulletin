@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { Download, Plus, Save, Search, ShieldCheck, Trash2, Upload } from 'lucide-react';
-import { apiRequest, downloadAuthorizedFile } from '../lib/api';
-import type { BulletinOptions, Etablissement, JournalAuditRow, MentionSeuil } from '../types';
+import React, { useEffect, useRef, useState } from 'react';
+import { Download, Eye, Plus, RefreshCw, Save, Search, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { apiRequest, downloadAuthorizedFile, getAuthToken } from '../lib/api';
+import type { BulletinOptions, BulletinStyle, Etablissement, JournalAuditRow, MentionSeuil } from '../types';
 
 interface SchoolSettingsAndAuditViewProps {
   onEtabUpdated: (etab: Etablissement) => void;
@@ -9,6 +9,45 @@ interface SchoolSettingsAndAuditViewProps {
 }
 
 type SettingsTab = 'identite' | 'calculs' | 'bulletin' | 'audit' | 'cdp';
+
+const BULLETIN_STYLE_CARDS: Array<{
+  id: BulletinStyle;
+  title: string;
+  subtitle: string;
+}> = [
+  {
+    id: 'MODERNE',
+    title: 'Moderne Bandeau Couleur',
+    subtitle: 'Bandeau coloré en tête, logos en médaillon et carte élève aérée.',
+  },
+  {
+    id: 'CLASSIQUE',
+    title: 'Classique Officiel Sénégal',
+    subtitle: 'En-tête administratif République / IA avec cadres sobres et formels.',
+  },
+  {
+    id: 'COMPACT',
+    title: 'Compact Synthèse 1 page',
+    subtitle: 'Espacements resserrés pour faire tenir 10+ matières sur une page A4.',
+  },
+  {
+    id: 'PRESTIGE',
+    title: 'Prestige Double Cadre',
+    subtitle: 'Double bordure d’apparat, blason centré et devise mise en valeur.',
+  },
+];
+
+const DEFAULT_BULLETIN_OPTIONS: BulletinOptions = {
+  afficher_min_max: true,
+  afficher_enseignant: true,
+  afficher_moyenne_annuelle: true,
+  afficher_cachet: true,
+  afficher_rang_matiere: true,
+  afficher_devoirs_compo: true,
+  afficher_moy_coeff: true,
+  afficher_absences: true,
+  afficher_filigrane_logo: false,
+};
 
 export const SchoolSettingsAndAuditView: React.FC<SchoolSettingsAndAuditViewProps> = ({
   onEtabUpdated,
@@ -24,7 +63,10 @@ export const SchoolSettingsAndAuditView: React.FC<SchoolSettingsAndAuditViewProp
   const [email, setEmail] = useState('');
   const [nomChef, setNomChef] = useState('');
   const [titreChef, setTitreChef] = useState('');
+  const [devise, setDevise] = useState('');
+  const [tutelle, setTutelle] = useState('');
   const [logo, setLogo] = useState('');
+  const [logoSecondaire, setLogoSecondaire] = useState('');
   const [cachet, setCachet] = useState('');
   const [signatureChef, setSignatureChef] = useState('');
 
@@ -35,14 +77,14 @@ export const SchoolSettingsAndAuditView: React.FC<SchoolSettingsAndAuditViewProp
   const [seuils, setSeuils] = useState<MentionSeuil[]>([]);
 
   const [modeleDefaut, setModeleDefaut] = useState<'COLLEGE' | 'LYCEE'>('LYCEE');
+  const [styleBulletin, setStyleBulletin] = useState<BulletinStyle>('MODERNE');
   const [couleurBulletin, setCouleurBulletin] = useState('#0F766E');
-  const [optionsBulletin, setOptionsBulletin] = useState<BulletinOptions>({
-    afficher_min_max: true,
-    afficher_enseignant: true,
-    afficher_moyenne_annuelle: true,
-    afficher_cachet: true,
-    afficher_rang_matiere: true,
-  });
+  const [optionsBulletin, setOptionsBulletin] = useState<BulletinOptions>(DEFAULT_BULLETIN_OPTIONS);
+
+  // Live PDF preview state
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const previewUrlRef = useRef<string | null>(null);
 
   // Audit states
   const [auditRows, setAuditRows] = useState<JournalAuditRow[]>([]);
@@ -69,7 +111,10 @@ export const SchoolSettingsAndAuditView: React.FC<SchoolSettingsAndAuditViewProp
         setEmail(data.email || '');
         setNomChef(data.nom_chef || '');
         setTitreChef(data.titre_chef || '');
+        setDevise(data.devise || '');
+        setTutelle(data.tutelle || '');
         setLogo(data.logo || '');
+        setLogoSecondaire(data.logo_secondaire || '');
         setCachet(data.cachet || '');
         setSignatureChef(data.signature_chef || '');
         setPoidsDevoirs(data.poids_devoirs);
@@ -77,6 +122,7 @@ export const SchoolSettingsAndAuditView: React.FC<SchoolSettingsAndAuditViewProp
         setRegleAbsence(data.regle_absence);
         setCalculAnnuel(Boolean(data.calcul_moyenne_annuelle));
         setModeleDefaut(data.modele_bulletin_defaut);
+        setStyleBulletin(data.style_bulletin || 'MODERNE');
         setCouleurBulletin(data.couleur_bulletin || '#0F766E');
 
         try {
@@ -85,7 +131,10 @@ export const SchoolSettingsAndAuditView: React.FC<SchoolSettingsAndAuditViewProp
           setSeuils([]);
         }
         try {
-          setOptionsBulletin(JSON.parse(data.options_bulletin_json) as BulletinOptions);
+          setOptionsBulletin({
+            ...DEFAULT_BULLETIN_OPTIONS,
+            ...(JSON.parse(data.options_bulletin_json) as Partial<BulletinOptions>),
+          });
         } catch {
           // keep default
         }
@@ -93,6 +142,9 @@ export const SchoolSettingsAndAuditView: React.FC<SchoolSettingsAndAuditViewProp
         setError(err instanceof Error ? err.message : 'Erreur chargement paramètres.');
       }
     })();
+    return () => {
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    };
   }, []);
 
   const loadAudit = async () => {
@@ -108,9 +160,38 @@ export const SchoolSettingsAndAuditView: React.FC<SchoolSettingsAndAuditViewProp
     }
   };
 
+  const loadBulletinPreview = async (
+    styleArg: BulletinStyle = styleBulletin,
+    couleurArg: string = couleurBulletin,
+    modeleArg: 'COLLEGE' | 'LYCEE' = modeleDefaut
+  ) => {
+    setLoadingPreview(true);
+    setError('');
+    try {
+      const headers = new Headers();
+      const token = getAuthToken();
+      if (token) headers.set('Authorization', `Bearer ${token}`);
+      const url = `/api/bulletins/apercu-modele?style=${styleArg}&couleur=${encodeURIComponent(couleurArg)}&modele=${modeleArg}&t=${Date.now()}`;
+      const res = await fetch(url, { headers });
+      if (!res.ok) throw new Error("Impossible de générer l'aperçu PDF.");
+      const blob = await res.blob();
+      const nextUrl = URL.createObjectURL(blob);
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = nextUrl;
+      setPreviewUrl(nextUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur aperçu PDF.");
+    } finally {
+      setLoadingPreview(false);
+    }
+  };
+
   useEffect(() => {
     if (tab === 'audit') {
       loadAudit();
+    }
+    if (tab === 'bulletin' && !previewUrlRef.current) {
+      loadBulletinPreview();
     }
   }, [tab, auditAction]);
 
@@ -141,7 +222,10 @@ export const SchoolSettingsAndAuditView: React.FC<SchoolSettingsAndAuditViewProp
           email,
           nom_chef: nomChef,
           titre_chef: titreChef,
+          devise,
+          tutelle,
           logo,
+          logo_secondaire: logoSecondaire,
           cachet,
           signature_chef: signatureChef,
           poids_devoirs: Number(poidsDevoirs),
@@ -150,6 +234,7 @@ export const SchoolSettingsAndAuditView: React.FC<SchoolSettingsAndAuditViewProp
           calcul_moyenne_annuelle: calculAnnuel,
           seuils_mentions: seuils,
           modele_bulletin_defaut: modeleDefaut,
+          style_bulletin: styleBulletin,
           couleur_bulletin: couleurBulletin,
           options_bulletin: optionsBulletin,
         }),
@@ -157,6 +242,9 @@ export const SchoolSettingsAndAuditView: React.FC<SchoolSettingsAndAuditViewProp
       setEtab(updated);
       onEtabUpdated(updated);
       setSuccess('Paramètres enregistrés et résultats recalculés.');
+      if (tab === 'bulletin') {
+        await loadBulletinPreview(styleBulletin, couleurBulletin, modeleDefaut);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur enregistrement.');
     } finally {
@@ -262,16 +350,40 @@ export const SchoolSettingsAndAuditView: React.FC<SchoolSettingsAndAuditViewProp
                 className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300"
               />
             </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Tutelle / Inspection (en-tête bulletin)</label>
+              <input
+                type="text"
+                value={tutelle}
+                onChange={(e) => setTutelle(e.target.value)}
+                placeholder="Ex. Ministère de l'Éducation Nationale · IA Dakar"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Devise de l'école (optionnel)</label>
+              <input
+                type="text"
+                value={devise}
+                onChange={(e) => setDevise(e.target.value)}
+                placeholder="Ex. Discipline · Travail · Réussite"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300"
+              />
+            </div>
           </div>
 
-          <div className="pt-4 border-t border-slate-200 grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {[
-              { title: 'Logo de l\'école', value: logo, setter: setLogo },
-              { title: 'Cachet officiel', value: cachet, setter: setCachet },
-              { title: 'Signature du chef d\'établissement', value: signatureChef, setter: setSignatureChef },
+              { title: "Logo principal de l'école", hint: 'Affiché en haut à gauche (ou blason auto)', value: logo, setter: setLogo },
+              { title: '2e logo / Emblème IA', hint: 'Affiché en haut à droite du bulletin', value: logoSecondaire, setter: setLogoSecondaire },
+              { title: 'Cachet officiel', hint: 'Zone signature en bas de page', value: cachet, setter: setCachet },
+              { title: "Signature du chef d'établissement", hint: 'Zone visa / direction', value: signatureChef, setter: setSignatureChef },
             ].map((img) => (
-              <div key={img.title} className="p-4 rounded-lg border border-slate-200 bg-slate-50 space-y-3">
-                <div className="text-xs font-semibold text-slate-800">{img.title}</div>
+              <div key={img.title} className="p-4 rounded-lg border border-slate-200 bg-slate-50 space-y-2.5">
+                <div>
+                  <div className="text-xs font-semibold text-slate-800">{img.title}</div>
+                  <div className="text-[11px] text-slate-500">{img.hint}</div>
+                </div>
                 <div className="h-24 rounded-lg bg-white border border-slate-200 flex items-center justify-center overflow-hidden p-2">
                   {img.value ? (
                     <img src={img.value} alt={img.title} className="max-h-full max-w-full object-contain" />
@@ -449,70 +561,187 @@ export const SchoolSettingsAndAuditView: React.FC<SchoolSettingsAndAuditViewProp
       )}
 
       {tab === 'bulletin' && etab && (
-        <form onSubmit={handleSaveSettings} className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
-          <h2 className="font-display text-lg font-bold text-slate-900">Personnalisation des bulletins PDF</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="space-y-4">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          <form onSubmit={handleSaveSettings} className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+            <div>
+              <h2 className="font-display text-lg font-bold text-slate-900">Personnalisation des bulletins PDF</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Choisissez le style visuel préféré par votre école, la couleur dominante, vos logos et les colonnes affichées.
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="text-xs font-semibold text-slate-700">Style graphique du bulletin</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {BULLETIN_STYLE_CARDS.map((card) => {
+                  const selected = styleBulletin === card.id;
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => {
+                        setStyleBulletin(card.id);
+                        loadBulletinPreview(card.id, couleurBulletin, modeleDefaut);
+                      }}
+                      className={`p-3.5 rounded-lg border text-left transition-colors ${
+                        selected
+                          ? 'border-teal-700 bg-teal-50/50 ring-1 ring-teal-700'
+                          : 'border-slate-200 hover:border-slate-300 bg-white'
+                      }`}
+                    >
+                      <div className="font-semibold text-sm text-slate-900">{card.title}</div>
+                      <div className="text-xs text-slate-600 mt-1 leading-relaxed">{card.subtitle}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Modèle par défaut</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Cycle par défaut</label>
                 <select
                   value={modeleDefaut}
-                  onChange={(e) => setModeleDefaut(e.target.value as 'COLLEGE' | 'LYCEE')}
+                  onChange={(e) => {
+                    const next = e.target.value as 'COLLEGE' | 'LYCEE';
+                    setModeleDefaut(next);
+                    loadBulletinPreview(styleBulletin, couleurBulletin, next);
+                  }}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white"
                 >
-                  <option value="LYCEE">Modèle Lycée</option>
-                  <option value="COLLEGE">Modèle Collège</option>
+                  <option value="LYCEE">Modèle Lycée (Semestres)</option>
+                  <option value="COLLEGE">Modèle Collège (Trimestres / Sem.)</option>
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Couleur principale de l'en-tête PDF</label>
-                <div className="flex items-center gap-3">
+                <label className="block text-xs font-medium text-slate-700 mb-1">Couleur principale du bulletin</label>
+                <div className="flex items-center gap-2">
                   <input
                     type="color"
                     value={couleurBulletin}
                     onChange={(e) => setCouleurBulletin(e.target.value)}
-                    className="h-10 w-16 rounded border border-slate-300 cursor-pointer"
+                    className="h-9 w-12 rounded border border-slate-300 cursor-pointer"
                   />
-                  <span className="font-mono text-sm text-slate-700">{couleurBulletin}</span>
+                  {['#0F766E', '#1E3A8A', '#7C2D12', '#14532D', '#334155'].map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => {
+                        setCouleurBulletin(c);
+                        loadBulletinPreview(styleBulletin, c, modeleDefaut);
+                      }}
+                      className="w-6 h-6 rounded-full border border-slate-300"
+                      style={{ backgroundColor: c }}
+                      title={c}
+                    />
+                  ))}
+                  <span className="font-mono text-xs text-slate-600 ml-1">{couleurBulletin}</span>
                 </div>
               </div>
             </div>
 
-            <div className="space-y-3">
-              <div className="text-xs font-semibold text-slate-700">Rubriques affichées sur les bulletins</div>
-              {(
-                [
-                  { key: 'afficher_rang_matiere', label: 'Afficher le rang dans chaque matière' },
-                  { key: 'afficher_enseignant', label: 'Afficher le nom de l\'enseignant par matière' },
-                  { key: 'afficher_min_max', label: 'Afficher moyenne, min et max de la classe' },
-                  { key: 'afficher_moyenne_annuelle', label: 'Afficher la moyenne annuelle cumulée' },
-                  { key: 'afficher_cachet', label: 'Afficher le cachet et la signature du chef' },
-                ] as const
-              ).map((opt) => (
-                <label key={opt.key} className="flex items-center gap-2.5 text-sm text-slate-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(optionsBulletin[opt.key])}
-                    onChange={(e) =>
-                      setOptionsBulletin((prev) => ({ ...prev, [opt.key]: e.target.checked }))
-                    }
-                    className="rounded border-slate-300 text-teal-700"
-                  />
-                  {opt.label}
-                </label>
-              ))}
+            <div className="space-y-2.5 pt-2 border-t border-slate-200">
+              <div className="text-xs font-semibold text-slate-700">Colonnes et éléments affichés</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {(
+                  [
+                    { key: 'afficher_devoirs_compo', label: 'Colonnes Devoirs & Compo.' },
+                    { key: 'afficher_moy_coeff', label: 'Colonne Moy. × Coeff' },
+                    { key: 'afficher_rang_matiere', label: 'Rang par matière' },
+                    { key: 'afficher_enseignant', label: 'Nom du professeur' },
+                    { key: 'afficher_min_max', label: 'Stats Min / Max / Moy. classe' },
+                    { key: 'afficher_moyenne_annuelle', label: 'Moyenne annuelle cumulée' },
+                    { key: 'afficher_absences', label: 'Tableau absences & retards' },
+                    { key: 'afficher_cachet', label: 'Cachet et signature du chef' },
+                    { key: 'afficher_filigrane_logo', label: 'Logo en filigrane léger' },
+                  ] as const
+                ).map((opt) => (
+                  <label key={opt.key} className="flex items-center gap-2 text-xs sm:text-sm text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(optionsBulletin[opt.key])}
+                      onChange={(e) =>
+                        setOptionsBulletin((prev) => ({ ...prev, [opt.key]: e.target.checked }))
+                      }
+                      className="rounded border-slate-300 text-teal-700"
+                    />
+                    {opt.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setTab('identite')}
+                className="text-xs font-semibold text-teal-700 hover:underline"
+              >
+                Gérer les logos & devise dans « Établissement » →
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-5 py-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center gap-2"
+              >
+                <Save className="w-4 h-4" /> Enregistrer & actualiser l'aperçu
+              </button>
+            </div>
+          </form>
+
+          {/* Live PDF Preview Panel */}
+          <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Eye className="w-4 h-4 text-teal-700" />
+                <div>
+                  <h3 className="font-display text-base font-bold text-slate-900">Aperçu PDF en direct</h3>
+                  <p className="text-xs text-slate-500">
+                    Enregistrez d'abord vos cases à cocher ou logos pour les voir dans l'aperçu.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => loadBulletinPreview()}
+                  disabled={loadingPreview}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingPreview ? 'animate-spin' : ''}`} />
+                  Actualiser
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadAuthorizedFile(
+                      `/api/bulletins/apercu-modele?style=${styleBulletin}&couleur=${encodeURIComponent(couleurBulletin)}&modele=${modeleDefaut}`,
+                      `Apercu_Bulletin_${styleBulletin}.pdf`
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Télécharger PDF
+                </button>
+              </div>
+            </div>
+
+            <div className="border border-slate-200 rounded-lg overflow-hidden bg-slate-100 h-[620px] flex items-center justify-center">
+              {loadingPreview ? (
+                <div className="text-xs text-slate-500">Génération de l'aperçu PDF...</div>
+              ) : previewUrl ? (
+                <iframe
+                  src={previewUrl}
+                  title="Aperçu du bulletin PDF"
+                  className="w-full h-full bg-white"
+                />
+              ) : (
+                <div className="text-xs text-slate-500">Cliquez sur Actualiser pour afficher l'aperçu.</div>
+              )}
             </div>
           </div>
-          <div className="flex justify-end pt-4 border-t border-slate-200">
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-5 py-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center gap-2"
-            >
-              <Save className="w-4 h-4" /> Enregistrer le modèle
-            </button>
-          </div>
-        </form>
+        </div>
       )}
 
       {tab === 'audit' && (

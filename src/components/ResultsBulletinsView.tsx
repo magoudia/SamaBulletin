@@ -10,11 +10,12 @@ import {
   Save,
 } from 'lucide-react';
 import { apiRequest, downloadAuthorizedFile } from '../lib/api';
-import type { Classe, Periode, ResultatClasseResponse, User } from '../types';
+import type { BulletinStyle, Classe, Periode, ResultatClasseResponse, User } from '../types';
 
 interface ResultsBulletinsViewProps {
   user: User;
   classesProfPrincipal: Array<{ id: number; nom: string }>;
+  defaultStyle?: BulletinStyle;
 }
 
 const STANDARD_SUBJECT_FORMULAS = [
@@ -38,12 +39,21 @@ const STANDARD_DECISIONS = [
 
 type ViewMode = 'tableau' | 'appreciations' | 'conseil';
 
-export const ResultsBulletinsView: React.FC<ResultsBulletinsViewProps> = ({ user, classesProfPrincipal }) => {
+export const ResultsBulletinsView: React.FC<ResultsBulletinsViewProps> = ({
+  user,
+  classesProfPrincipal,
+  defaultStyle = 'MODERNE',
+}) => {
   const [classes, setClasses] = useState<Classe[]>([]);
   const [periodes, setPeriodes] = useState<Periode[]>([]);
   const [selectedClasseId, setSelectedClasseId] = useState<number | ''>('');
   const [selectedPeriodeId, setSelectedPeriodeId] = useState<number | ''>('');
   const [modeleBulletin, setModeleBulletin] = useState<'COLLEGE' | 'LYCEE'>('LYCEE');
+  const [styleBulletin, setStyleBulletin] = useState<BulletinStyle>(defaultStyle);
+
+  useEffect(() => {
+    if (defaultStyle) setStyleBulletin(defaultStyle);
+  }, [defaultStyle]);
 
   const [data, setData] = useState<ResultatClasseResponse | null>(null);
   const [mode, setMode] = useState<ViewMode>('tableau');
@@ -250,6 +260,7 @@ export const ResultsBulletinsView: React.FC<ResultsBulletinsViewProps> = ({ user
           classe_id: selectedClasseId,
           periode_id: selectedPeriodeId,
           modele: modeleBulletin,
+          style: styleBulletin,
         }),
       });
       setBatchJob({ id: res.jobId, statut: 'EN_COURS', total: res.total, traite: 0 });
@@ -315,10 +326,22 @@ export const ResultsBulletinsView: React.FC<ResultsBulletinsViewProps> = ({ user
             value={modeleBulletin}
             onChange={(e) => setModeleBulletin(e.target.value as 'COLLEGE' | 'LYCEE')}
             className="px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white"
-            title="Modèle de bulletin PDF"
+            title="Cycle du bulletin PDF"
           >
             <option value="LYCEE">Modèle Lycée</option>
             <option value="COLLEGE">Modèle Collège</option>
+          </select>
+
+          <select
+            value={styleBulletin}
+            onChange={(e) => setStyleBulletin(e.target.value as BulletinStyle)}
+            className="px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white font-medium"
+            title="Style visuel du bulletin PDF"
+          >
+            <option value="MODERNE">Style Moderne</option>
+            <option value="CLASSIQUE">Style Classique Officiel</option>
+            <option value="COMPACT">Style Compact 1 page</option>
+            <option value="PRESTIGE">Style Prestige Cadre</option>
           </select>
         </div>
       </div>
@@ -527,7 +550,7 @@ export const ResultsBulletinsView: React.FC<ResultsBulletinsViewProps> = ({ user
                             type="button"
                             onClick={() =>
                               downloadAuthorizedFile(
-                                `/api/bulletins/eleve/${el.inscription_id}/periode/${selectedPeriodeId}?modele=${modeleBulletin}`,
+                                `/api/bulletins/eleve/${el.inscription_id}/periode/${selectedPeriodeId}?modele=${modeleBulletin}&style=${styleBulletin}`,
                                 `Bulletin_${el.matricule}.pdf`
                               )
                             }
@@ -653,7 +676,7 @@ export const ResultsBulletinsView: React.FC<ResultsBulletinsViewProps> = ({ user
               Conseil de classe, absences et retards
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Accessible à l'administration et au professeur principal de la classe.
+              Les totaux d'absences proviennent automatiquement des appels faits en cours et restent ajustables avant validation.
             </p>
           </div>
 

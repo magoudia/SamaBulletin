@@ -15,12 +15,18 @@ export interface MentionSeuil {
   label: string;
 }
 
+export type BulletinStyle = 'CLASSIQUE' | 'MODERNE' | 'COMPACT' | 'PRESTIGE';
+
 export interface BulletinOptions {
   afficher_min_max: boolean;
   afficher_enseignant: boolean;
   afficher_moyenne_annuelle: boolean;
   afficher_cachet: boolean;
   afficher_rang_matiere: boolean;
+  afficher_devoirs_compo?: boolean;
+  afficher_moy_coeff?: boolean;
+  afficher_absences?: boolean;
+  afficher_filigrane_logo?: boolean;
 }
 
 export interface Etablissement {
@@ -29,10 +35,13 @@ export interface Etablissement {
   code: string;
   statut: 'ACTIF' | 'SUSPENDU';
   logo: string;
+  logo_secondaire?: string;
   cachet: string;
   signature_chef: string;
   nom_chef: string;
   titre_chef: string;
+  devise?: string;
+  tutelle?: string;
   adresse: string;
   telephone: string;
   email: string;
@@ -42,6 +51,7 @@ export interface Etablissement {
   calcul_moyenne_annuelle: number;
   seuils_mentions_json: string;
   modele_bulletin_defaut: 'COLLEGE' | 'LYCEE';
+  style_bulletin?: BulletinStyle;
   couleur_bulletin: string;
   options_bulletin_json: string;
   created_at: string;
@@ -261,4 +271,47 @@ export interface JournalAuditRow {
   valeur_apres: string;
   motif: string;
   created_at: string;
+}
+
+export type StatutPresence = 'PRESENT' | 'ABSENT_NJ' | 'ABSENT_J' | 'RETARD';
+
+export interface SeanceCours {
+  id: number;
+  etablissement_id: number;
+  classe_id: number;
+  matiere_id: number;
+  periode_id: number;
+  enseignant_id: number | null;
+  date_cours: string;
+  heure_debut: string;
+  duree_heures: number;
+  theme: string;
+  enseignant_nom?: string;
+  nb_absents: number;
+  nb_retards: number;
+  classe_nom?: string;
+  matiere_nom?: string;
+  periode_nom?: string;
+  verrouillee?: number;
+}
+
+export interface AppelEleveRow {
+  inscription_id: number;
+  matricule: string;
+  nom: string;
+  prenom: string;
+  sexe: 'M' | 'F';
+  statut: StatutPresence;
+  duree_heures: number;
+  commentaire: string;
+}
+
+export interface RecapCoursRow {
+  inscription_id: number;
+  matricule: string;
+  nom: string;
+  prenom: string;
+  heures_nj_cours: number;
+  heures_j_cours: number;
+  retards_cours: number;
 }

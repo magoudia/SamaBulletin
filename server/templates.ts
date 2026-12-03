@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { hashPassword } from './db.ts';
-import { recalculerClassePeriode } from './calculations.ts';
+import { recalculerAbsencesClassePeriode, recalculerClassePeriode } from './calculations.ts';
 
 export interface CurriculumTemplateItem {
   nom: string;
@@ -477,17 +477,56 @@ export function seedPilotData(
       });
     }
 
-    // Seed Absences & Council Appreciations for Tle S2
-    inscTleS2.forEach((inscId, idx) => {
-      db.prepare('INSERT INTO absence (etablissement_id, inscription_id, periode_id, heures_justifiees, heures_non_justifiees, retards) VALUES (?, ?, ?, ?, ?, ?)').run(
-        etab1Id,
-        inscId,
-        sem1Id,
-        idx % 3 === 0 ? 2 : 0,
-        idx === 7 ? 6 : idx === 3 ? 4 : 0,
-        idx % 2 === 0 ? 1 : 2
+    // Seed Course Sessions & Absences for Tle S2 (Maths & PC)
+    const mathId = matMap.get('MATH');
+    const pcId = matMap.get('PC');
+    if (mathId) {
+      const sc1 = Number(
+        db.prepare(`INSERT INTO seance_cours (etablissement_id, classe_id, matiere_id, periode_id, enseignant_id, date_cours, heure_debut, duree_heures, theme) VALUES (?, ?, ?, ?, ?, '2025-11-12', '08:00', 2, 'Nombres complexes & géométrie')`).run(
+          etab1Id,
+          clTleS2,
+          mathId,
+          sem1Id,
+          prof1Id
+        ).lastInsertRowid
       );
-    });
+      inscTleS2.forEach((inscId, idx) => {
+        const statut = idx === 7 ? 'ABSENT_NJ' : idx === 3 ? 'ABSENT_J' : idx === 2 ? 'RETARD' : 'PRESENT';
+        const dur = statut === 'ABSENT_NJ' || statut === 'ABSENT_J' ? 2 : 0;
+        db.prepare(`INSERT INTO absence_cours (etablissement_id, seance_id, inscription_id, statut, duree_heures, commentaire) VALUES (?, ?, ?, ?, ?, ?)`).run(
+          etab1Id,
+          sc1,
+          inscId,
+          statut,
+          dur,
+          statut === 'RETARD' ? 'Arrivé 10 min après le début' : ''
+        );
+      });
+    }
+    if (pcId) {
+      const sc2 = Number(
+        db.prepare(`INSERT INTO seance_cours (etablissement_id, classe_id, matiere_id, periode_id, enseignant_id, date_cours, heure_debut, duree_heures, theme) VALUES (?, ?, ?, ?, ?, '2025-12-04', '10:00', 2, 'Cinétique chimique')`).run(
+          etab1Id,
+          clTleS2,
+          pcId,
+          sem1Id,
+          prof3Id
+        ).lastInsertRowid
+      );
+      inscTleS2.forEach((inscId, idx) => {
+        const statut = idx === 7 || idx === 3 ? 'ABSENT_NJ' : idx === 0 ? 'RETARD' : 'PRESENT';
+        const dur = statut === 'ABSENT_NJ' ? 2 : 0;
+        db.prepare(`INSERT INTO absence_cours (etablissement_id, seance_id, inscription_id, statut, duree_heures, commentaire) VALUES (?, ?, ?, ?, ?, ?)`).run(
+          etab1Id,
+          sc2,
+          inscId,
+          statut,
+          dur,
+          ''
+        );
+      });
+    }
+    recalculerAbsencesClassePeriode(db, etab1Id, clTleS2, sem1Id);
 
     // Seed 3e A evaluations (FR & MATH)
     for (const code of ['FR', 'MATH', 'ANG', 'SVT', 'PC', 'HG']) {

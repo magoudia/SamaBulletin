@@ -12,9 +12,14 @@ import {
   requireRole,
   signAuthToken,
 } from './auth.ts';
-import { recalculerClassePeriode } from './calculations.ts';
+import { recalculerAbsencesClassePeriode, recalculerClassePeriode } from './calculations.ts';
 import { BULLETINS_DIR, db, hashPassword, logAudit, verifyPassword } from './db.ts';
-import { generateClassBatchPdfToFile, generateStudentBulletinBuffer } from './pdfGenerator.ts';
+import {
+  type BulletinStyle,
+  generateClassBatchPdfToFile,
+  generatePreviewBulletinBuffer,
+  generateStudentBulletinBuffer,
+} from './pdfGenerator.ts';
 import { applyCurriculumTemplate, seedPilotData, SENEGAL_TEMPLATES } from './templates.ts';
 
 function getEtabId(req: AuthenticatedRequest): number {
@@ -444,7 +449,10 @@ export function registerRoutes(app: Express): void {
       email?: string;
       nom_chef?: string;
       titre_chef?: string;
+      devise?: string;
+      tutelle?: string;
       logo?: string;
+      logo_secondaire?: string;
       cachet?: string;
       signature_chef?: string;
       poids_devoirs?: number;
@@ -453,6 +461,7 @@ export function registerRoutes(app: Express): void {
       calcul_moyenne_annuelle?: boolean | number;
       seuils_mentions?: Array<{ min: number; label: string }>;
       modele_bulletin_defaut?: 'COLLEGE' | 'LYCEE';
+      style_bulletin?: BulletinStyle;
       couleur_bulletin?: string;
       options_bulletin?: Record<string, boolean>;
     };
@@ -460,6 +469,12 @@ export function registerRoutes(app: Express): void {
     try {
       const current = db.prepare('SELECT * FROM etablissement WHERE id = ?').get(etabId) as Record<string, unknown>;
       const logo = body.logo !== undefined ? (body.logo === '' ? '' : sanitizeImageDataUrl(body.logo)) : (current.logo as string);
+      const logoSecondaire =
+        body.logo_secondaire !== undefined
+          ? body.logo_secondaire === ''
+            ? ''
+            : sanitizeImageDataUrl(body.logo_secondaire)
+          : ((current.logo_secondaire as string) || '');
       const cachet = body.cachet !== undefined ? (body.cachet === '' ? '' : sanitizeImageDataUrl(body.cachet)) : (current.cachet as string);
       const signature =
         body.signature_chef !== undefined
@@ -481,14 +496,19 @@ export function registerRoutes(app: Express): void {
         body.couleur_bulletin && /^#[0-9A-Fa-f]{6}$/.test(body.couleur_bulletin)
           ? body.couleur_bulletin
           : (current.couleur_bulletin as string);
+      const styleVal: BulletinStyle =
+        body.style_bulletin && ['CLASSIQUE', 'MODERNE', 'COMPACT', 'PRESTIGE'].includes(body.style_bulletin)
+          ? body.style_bulletin
+          : ((current.style_bulletin as BulletinStyle) || 'MODERNE');
 
       db.prepare(`
         UPDATE etablissement SET
           nom = ?, adresse = ?, telephone = ?, email = ?, nom_chef = ?, titre_chef = ?,
-          logo = ?, cachet = ?, signature_chef = ?,
+          devise = ?, tutelle = ?,
+          logo = ?, logo_secondaire = ?, cachet = ?, signature_chef = ?,
           poids_devoirs = ?, poids_composition = ?, regle_absence = ?,
           calcul_moyenne_annuelle = ?, seuils_mentions_json = ?,
-          modele_bulletin_defaut = ?, couleur_bulletin = ?, options_bulletin_json = ?
+          modele_bulletin_defaut = ?, style_bulletin = ?, couleur_bulletin = ?, options_bulletin_json = ?
         WHERE id = ?
       `).run(
         body.nom?.trim() || current.nom,
@@ -497,7 +517,10 @@ export function registerRoutes(app: Express): void {
         body.email ?? current.email,
         body.nom_chef ?? current.nom_chef,
         body.titre_chef ?? current.titre_chef,
+        body.devise ?? current.devise ?? '',
+        body.tutelle ?? current.tutelle ?? '',
         logo,
+        logoSecondaire,
         cachet,
         signature,
         pDev,
@@ -506,6 +529,7 @@ export function registerRoutes(app: Express): void {
         body.calcul_moyenne_annuelle ? 1 : 0,
         seuilsJson,
         body.modele_bulletin_defaut === 'COLLEGE' ? 'COLLEGE' : 'LYCEE',
+        styleVal,
         color,
         optionsJson,
         etabId
@@ -2095,13 +2119,359 @@ export function registerRoutes(app: Express): void {
   });
 
   // ---------------------------------------------------------------------------
-  // 8. BULLETINS PDF (INDIVIDUAL & ASYNC BATCH), EXCEL EXPORT, AUDIT, CDP EXPORT
+  // 7B. COURSE ATTENDANCE / ROLL CALL PER SUBJECT SESSION
   // ---------------------------------------------------------------------------
+  app.get('/api/cours/seances', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const etabId = getEtabId(req);
+    const classeId = Number(req.query.classeId);
+    const matiereId = Number(req.query.matiereId);
+    const periodeId = Number(req.query.periodeId);
+
+    if (!classeId || !matiereId || !periodeId) {
+      res.status(400).json({ error: 'Classe, matière et période requis.' });
+      return;
+    }
+    if (!assertTeacherAssignmentOrAdmin(req, classeId, matiereId)) {
+      res.status(403).json({ error: 'Vous n\'êtes pas affecté(e) à ce cours.' });
+      return;
+    }
+
+    const rows = db
+      .prepare(`
+        SELECT sc.*,
+          u.nom AS enseignant_nom,
+          (SELECT COUNT(*) FROM absence_cours ac WHERE ac.seance_id = sc.id AND ac.statut IN ('ABSENT_NJ', 'ABSENT_J')) AS nb_absents,
+          (SELECT COUNT(*) FROM absence_cours ac WHERE ac.seance_id = sc.id AND ac.statut = 'RETARD') AS nb_retards
+        FROM seance_cours sc
+        LEFT JOIN utilisateur u ON u.id = sc.enseignant_id
+        WHERE sc.etablissement_id = ? AND sc.classe_id = ? AND sc.matiere_id = ? AND sc.periode_id = ?
+        ORDER BY sc.date_cours DESC, sc.id DESC
+      `)
+      .all(etabId, classeId, matiereId, periodeId);
+
+    res.json(rows);
+  });
+
+  app.get('/api/cours/recapitulatif', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const etabId = getEtabId(req);
+    const classeId = Number(req.query.classeId);
+    const matiereId = Number(req.query.matiereId);
+    const periodeId = Number(req.query.periodeId);
+
+    if (!classeId || !matiereId || !periodeId) {
+      res.status(400).json({ error: 'Classe, matière et période requis.' });
+      return;
+    }
+    if (!assertTeacherAssignmentOrAdmin(req, classeId, matiereId)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+
+    const classe = db
+      .prepare('SELECT annee_id FROM classe WHERE id = ? AND etablissement_id = ?')
+      .get(classeId, etabId) as { annee_id: number } | undefined;
+    if (!classe) {
+      res.status(404).json({ error: 'Classe introuvable.' });
+      return;
+    }
+
+    const rows = db
+      .prepare(`
+        SELECT
+          i.id AS inscription_id,
+          el.matricule, el.nom, el.prenom,
+          COALESCE(SUM(CASE WHEN ac.statut = 'ABSENT_NJ' THEN ac.duree_heures ELSE 0 END), 0) AS heures_nj_cours,
+          COALESCE(SUM(CASE WHEN ac.statut = 'ABSENT_J' THEN ac.duree_heures ELSE 0 END), 0) AS heures_j_cours,
+          COALESCE(SUM(CASE WHEN ac.statut = 'RETARD' THEN 1 ELSE 0 END), 0) AS retards_cours
+        FROM inscription i
+        JOIN eleve el ON el.id = i.eleve_id
+        LEFT JOIN seance_cours sc ON sc.etablissement_id = i.etablissement_id AND sc.classe_id = i.classe_id AND sc.matiere_id = ? AND sc.periode_id = ?
+        LEFT JOIN absence_cours ac ON ac.seance_id = sc.id AND ac.inscription_id = i.id
+        WHERE i.etablissement_id = ? AND i.classe_id = ? AND i.annee_id = ? AND el.archive = 0
+        GROUP BY i.id, el.matricule, el.nom, el.prenom
+        ORDER BY el.nom ASC, el.prenom ASC
+      `)
+      .all(matiereId, periodeId, etabId, classeId, classe.annee_id);
+
+    res.json(rows);
+  });
+
+  app.get('/api/cours/seances/:id/appel', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const etabId = getEtabId(req);
+    const seanceId = Number(req.params.id);
+    const sc = db
+      .prepare(`
+        SELECT sc.*, c.nom AS classe_nom, c.annee_id, m.nom AS matiere_nom, p.nom AS periode_nom, p.verrouillee
+        FROM seance_cours sc
+        JOIN classe c ON c.id = sc.classe_id
+        JOIN matiere m ON m.id = sc.matiere_id
+        JOIN periode p ON p.id = sc.periode_id
+        WHERE sc.id = ? AND sc.etablissement_id = ?
+      `)
+      .get(seanceId, etabId) as
+      | {
+          id: number;
+          classe_id: number;
+          matiere_id: number;
+          periode_id: number;
+          annee_id: number;
+          duree_heures: number;
+          verrouillee: number;
+        }
+      | undefined;
+
+    if (!sc) {
+      res.status(404).json({ error: 'Séance de cours introuvable.' });
+      return;
+    }
+    if (!assertTeacherAssignmentOrAdmin(req, sc.classe_id, sc.matiere_id)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+
+    const eleves = db
+      .prepare(`
+        SELECT
+          i.id AS inscription_id,
+          el.matricule, el.nom, el.prenom, el.sexe,
+          COALESCE(ac.statut, 'PRESENT') AS statut,
+          COALESCE(ac.duree_heures, 0) AS duree_heures,
+          COALESCE(ac.commentaire, '') AS commentaire
+        FROM inscription i
+        JOIN eleve el ON el.id = i.eleve_id
+        LEFT JOIN absence_cours ac ON ac.seance_id = ? AND ac.inscription_id = i.id
+        WHERE i.etablissement_id = ? AND i.classe_id = ? AND i.annee_id = ? AND el.archive = 0
+        ORDER BY el.nom ASC, el.prenom ASC
+      `)
+      .all(seanceId, etabId, sc.classe_id, sc.annee_id);
+
+    res.json({ seance: sc, eleves });
+  });
+
+  app.post('/api/cours/seances', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const etabId = getEtabId(req);
+    const { classe_id, matiere_id, periode_id, date_cours, heure_debut, duree_heures, theme, presences } = req.body as {
+      classe_id?: number;
+      matiere_id?: number;
+      periode_id?: number;
+      date_cours?: string;
+      heure_debut?: string;
+      duree_heures?: number;
+      theme?: string;
+      presences?: Array<{
+        inscription_id: number;
+        statut: 'PRESENT' | 'ABSENT_NJ' | 'ABSENT_J' | 'RETARD';
+        duree_heures?: number;
+        commentaire?: string;
+      }>;
+    };
+
+    if (!classe_id || !matiere_id || !periode_id || !date_cours) {
+      res.status(400).json({ error: 'Classe, matière, période et date du cours requis.' });
+      return;
+    }
+    if (!assertTeacherAssignmentOrAdmin(req, classe_id, matiere_id)) {
+      res.status(403).json({ error: 'Vous n\'êtes pas affecté(e) à ce cours.' });
+      return;
+    }
+    const periode = db
+      .prepare('SELECT verrouillee FROM periode WHERE id = ? AND etablissement_id = ?')
+      .get(periode_id, etabId) as { verrouillee: number } | undefined;
+    if (!periode || periode.verrouillee) {
+      res.status(403).json({ error: 'Période verrouillée ou introuvable.' });
+      return;
+    }
+
+    const duree = Math.max(0.5, Math.min(8, Number(duree_heures ?? 2)));
+    const seanceId = db.transaction(() => {
+      const r = db
+        .prepare(`
+          INSERT INTO seance_cours (etablissement_id, classe_id, matiere_id, periode_id, enseignant_id, date_cours, heure_debut, duree_heures, theme)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          etabId,
+          classe_id,
+          matiere_id,
+          periode_id,
+          req.user!.id,
+          date_cours,
+          (heure_debut ?? '').trim(),
+          duree,
+          (theme ?? '').trim()
+        );
+      const id = Number(r.lastInsertRowid);
+
+      if (Array.isArray(presences) && presences.length > 0) {
+        const insAbs = db.prepare(`
+          INSERT INTO absence_cours (etablissement_id, seance_id, inscription_id, statut, duree_heures, commentaire)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `);
+        for (const p of presences) {
+          const validStatut = ['PRESENT', 'ABSENT_NJ', 'ABSENT_J', 'RETARD'].includes(p.statut) ? p.statut : 'PRESENT';
+          const h = validStatut === 'ABSENT_NJ' || validStatut === 'ABSENT_J' ? Number(p.duree_heures ?? duree) : 0;
+          insAbs.run(etabId, id, p.inscription_id, validStatut, h, (p.commentaire ?? '').trim());
+        }
+      }
+      return id;
+    })();
+
+    recalculerAbsencesClassePeriode(db, etabId, classe_id, periode_id);
+    logAudit({
+      etablissementId: etabId,
+      utilisateurId: req.user!.id,
+      utilisateurNom: req.user!.nom,
+      action: 'APPEL_COURS',
+      tableCible: 'seance_cours',
+      cibleId: seanceId,
+      details: `Cours du ${date_cours} (${duree}h) · Classe #${classe_id} · Matière #${matiere_id}`,
+    });
+
+    res.status(201).json(db.prepare('SELECT * FROM seance_cours WHERE id = ?').get(seanceId));
+  });
+
+  app.put('/api/cours/seances/:id/appel', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const etabId = getEtabId(req);
+    const seanceId = Number(req.params.id);
+    const sc = db
+      .prepare(`
+        SELECT sc.*, p.verrouillee
+        FROM seance_cours sc
+        JOIN periode p ON p.id = sc.periode_id
+        WHERE sc.id = ? AND sc.etablissement_id = ?
+      `)
+      .get(seanceId, etabId) as
+      | { id: number; classe_id: number; matiere_id: number; periode_id: number; duree_heures: number; verrouillee: number }
+      | undefined;
+
+    if (!sc) {
+      res.status(404).json({ error: 'Séance introuvable.' });
+      return;
+    }
+    if (!assertTeacherAssignmentOrAdmin(req, sc.classe_id, sc.matiere_id)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    if (sc.verrouillee) {
+      res.status(403).json({ error: 'Période verrouillée : modification impossible.' });
+      return;
+    }
+
+    const { duree_heures, theme, heure_debut, presences } = req.body as {
+      duree_heures?: number;
+      theme?: string;
+      heure_debut?: string;
+      presences?: Array<{
+        inscription_id: number;
+        statut: 'PRESENT' | 'ABSENT_NJ' | 'ABSENT_J' | 'RETARD';
+        duree_heures?: number;
+        commentaire?: string;
+      }>;
+    };
+
+    const duree = Math.max(0.5, Math.min(8, Number(duree_heures ?? sc.duree_heures)));
+    const upsert = db.prepare(`
+      INSERT INTO absence_cours (etablissement_id, seance_id, inscription_id, statut, duree_heures, commentaire)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(seance_id, inscription_id) DO UPDATE SET
+        statut = excluded.statut,
+        duree_heures = excluded.duree_heures,
+        commentaire = excluded.commentaire
+    `);
+
+    db.transaction(() => {
+      db.prepare('UPDATE seance_cours SET duree_heures = ?, theme = ?, heure_debut = ? WHERE id = ? AND etablissement_id = ?').run(
+        duree,
+        (theme ?? '').trim(),
+        (heure_debut ?? '').trim(),
+        seanceId,
+        etabId
+      );
+      if (Array.isArray(presences)) {
+        for (const p of presences) {
+          const validStatut = ['PRESENT', 'ABSENT_NJ', 'ABSENT_J', 'RETARD'].includes(p.statut) ? p.statut : 'PRESENT';
+          const h = validStatut === 'ABSENT_NJ' || validStatut === 'ABSENT_J' ? Number(p.duree_heures ?? duree) : 0;
+          upsert.run(etabId, seanceId, p.inscription_id, validStatut, h, (p.commentaire ?? '').trim());
+        }
+      }
+    })();
+
+    recalculerAbsencesClassePeriode(db, etabId, sc.classe_id, sc.periode_id);
+    logAudit({
+      etablissementId: etabId,
+      utilisateurId: req.user!.id,
+      utilisateurNom: req.user!.nom,
+      action: 'MAJ_APPEL_COURS',
+      tableCible: 'seance_cours',
+      cibleId: seanceId,
+      details: `Mise à jour appel séance #${seanceId}`,
+    });
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/cours/seances/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const etabId = getEtabId(req);
+    const seanceId = Number(req.params.id);
+    const sc = db
+      .prepare(`
+        SELECT sc.*, p.verrouillee
+        FROM seance_cours sc
+        JOIN periode p ON p.id = sc.periode_id
+        WHERE sc.id = ? AND sc.etablissement_id = ?
+      `)
+      .get(seanceId, etabId) as
+      | { id: number; classe_id: number; matiere_id: number; periode_id: number; verrouillee: number }
+      | undefined;
+
+    if (!sc) {
+      res.status(404).json({ error: 'Séance introuvable.' });
+      return;
+    }
+    if (!assertTeacherAssignmentOrAdmin(req, sc.classe_id, sc.matiere_id)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    if (sc.verrouillee) {
+      res.status(403).json({ error: 'Période verrouillée.' });
+      return;
+    }
+
+    db.prepare('DELETE FROM seance_cours WHERE id = ? AND etablissement_id = ?').run(seanceId, etabId);
+    recalculerAbsencesClassePeriode(db, etabId, sc.classe_id, sc.periode_id);
+    res.json({ ok: true });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 8. BULLETINS PDF (INDIVIDUAL, PREVIEW & ASYNC BATCH), EXCEL EXPORT, AUDIT, CDP EXPORT
+  // ---------------------------------------------------------------------------
+  app.get('/api/bulletins/apercu-modele', requireAuth, requireRole('ADMIN_ETABLISSEMENT'), async (req: AuthenticatedRequest, res: Response) => {
+    const etabId = getEtabId(req);
+    const styleRaw = typeof req.query.style === 'string' ? req.query.style : '';
+    const style = ['CLASSIQUE', 'MODERNE', 'COMPACT', 'PRESTIGE'].includes(styleRaw)
+      ? (styleRaw as BulletinStyle)
+      : undefined;
+    const couleur = typeof req.query.couleur === 'string' ? req.query.couleur : undefined;
+    const modele = req.query.modele === 'COLLEGE' || req.query.modele === 'LYCEE' ? req.query.modele : undefined;
+
+    try {
+      const pdfBuf = await generatePreviewBulletinBuffer(db, etabId, { style, couleur, modele });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'inline; filename="Apercu_Bulletin_SamaBulletin.pdf"');
+      res.send(pdfBuf);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Erreur aperçu PDF.' });
+    }
+  });
+
   app.get('/api/bulletins/eleve/:inscriptionId/periode/:periodeId', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const etabId = getEtabId(req);
     const inscriptionId = Number(req.params.inscriptionId);
     const periodeId = Number(req.params.periodeId);
     const modele = req.query.modele === 'COLLEGE' || req.query.modele === 'LYCEE' ? req.query.modele : undefined;
+    const styleRaw = typeof req.query.style === 'string' ? req.query.style : '';
+    const style = ['CLASSIQUE', 'MODERNE', 'COMPACT', 'PRESTIGE'].includes(styleRaw)
+      ? (styleRaw as BulletinStyle)
+      : undefined;
 
     const insc = db
       .prepare(`
@@ -2123,7 +2493,7 @@ export function registerRoutes(app: Express): void {
     }
 
     try {
-      const pdfBuf = await generateStudentBulletinBuffer(db, etabId, inscriptionId, periodeId, modele);
+      const pdfBuf = await generateStudentBulletinBuffer(db, etabId, inscriptionId, periodeId, modele, style);
       const filename = `Bulletin_${insc.matricule}_${insc.nom}.pdf`.replace(/[^a-zA-Z0-9._-]/g, '_');
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -2135,10 +2505,11 @@ export function registerRoutes(app: Express): void {
 
   app.post('/api/bulletins/lot', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     const etabId = getEtabId(req);
-    const { classe_id, periode_id, modele } = req.body as {
+    const { classe_id, periode_id, modele, style } = req.body as {
       classe_id?: number;
       periode_id?: number;
       modele?: 'COLLEGE' | 'LYCEE';
+      style?: BulletinStyle;
     };
 
     if (!classe_id || !periode_id) {
@@ -2177,6 +2548,7 @@ export function registerRoutes(app: Express): void {
     `).run(jobId, etabId, classe_id, periode_id, req.user!.id, countRow.cnt, filePath);
 
     const mod = modele === 'COLLEGE' || modele === 'LYCEE' ? modele : undefined;
+    const sty = style && ['CLASSIQUE', 'MODERNE', 'COMPACT', 'PRESTIGE'].includes(style) ? style : undefined;
     setImmediate(() => {
       generateClassBatchPdfToFile(
         db,
@@ -2187,7 +2559,8 @@ export function registerRoutes(app: Express): void {
         (processed, total) => {
           db.prepare('UPDATE batch_job SET traite = ?, total = ? WHERE id = ?').run(processed, total, jobId);
         },
-        mod
+        mod,
+        sty
       )
         .then((total) => {
           db.prepare('UPDATE batch_job SET statut = \'TERMINE\', traite = ?, total = ? WHERE id = ?').run(total, total, jobId);

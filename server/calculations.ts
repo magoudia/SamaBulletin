@@ -431,3 +431,62 @@ export function calculerMoyenneAnnuelle(
   const sum = rows.reduce((acc, r) => acc + r.moyenne_generale, 0);
   return round2(sum / rows.length);
 }
+
+export function recalculerAbsencesClassePeriode(
+  db: Database.Database,
+  etablissementId: number,
+  classeId: number,
+  periodeId: number
+): void {
+  const classe = db
+    .prepare('SELECT annee_id FROM classe WHERE id = ? AND etablissement_id = ?')
+    .get(classeId, etablissementId) as { annee_id: number } | undefined;
+  if (!classe) return;
+
+  const inscriptions = db
+    .prepare(`
+      SELECT i.id
+      FROM inscription i
+      JOIN eleve e ON e.id = i.eleve_id
+      WHERE i.etablissement_id = ? AND i.classe_id = ? AND i.annee_id = ? AND e.archive = 0
+    `)
+    .all(etablissementId, classeId, classe.annee_id) as Array<{ id: number }>;
+
+  const aggStmt = db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN ac.statut = 'ABSENT_J' THEN ac.duree_heures ELSE 0 END), 0) AS hj,
+      COALESCE(SUM(CASE WHEN ac.statut = 'ABSENT_NJ' THEN ac.duree_heures ELSE 0 END), 0) AS hnj,
+      COALESCE(SUM(CASE WHEN ac.statut = 'RETARD' THEN 1 ELSE 0 END), 0) AS retards
+    FROM absence_cours ac
+    JOIN seance_cours sc ON sc.id = ac.seance_id
+    WHERE ac.etablissement_id = ? AND ac.inscription_id = ? AND sc.periode_id = ?
+  `);
+
+  const upsertAbs = db.prepare(`
+    INSERT INTO absence (etablissement_id, inscription_id, periode_id, heures_justifiees, heures_non_justifiees, retards)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(inscription_id, periode_id) DO UPDATE SET
+      heures_justifiees = excluded.heures_justifiees,
+      heures_non_justifiees = excluded.heures_non_justifiees,
+      retards = excluded.retards
+  `);
+
+  db.transaction(() => {
+    for (const insc of inscriptions) {
+      const agg = aggStmt.get(etablissementId, insc.id, periodeId) as {
+        hj: number;
+        hnj: number;
+        retards: number;
+      };
+      upsertAbs.run(
+        etablissementId,
+        insc.id,
+        periodeId,
+        round2(agg.hj),
+        round2(agg.hnj),
+        Math.round(agg.retards)
+      );
+    }
+  })();
+}
+

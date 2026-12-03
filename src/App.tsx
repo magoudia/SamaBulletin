@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   BookOpenCheck,
   Building2,
+  CalendarCheck2,
   ClipboardCheck,
   FileText,
   LayoutDashboard,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AcademicConfigView } from './components/AcademicConfigView';
 import { AuthViews } from './components/AuthViews';
+import { CourseAttendanceView } from './components/CourseAttendanceView';
 import { GradeEntryView } from './components/GradeEntryView';
 import { ResultsBulletinsView } from './components/ResultsBulletinsView';
 import { SchoolSettingsAndAuditView } from './components/SchoolSettingsAndAuditView';
@@ -26,6 +28,7 @@ type NavKey =
   | 'super'
   | 'dashboard'
   | 'notes'
+  | 'absences'
   | 'bulletins'
   | 'eleves'
   | 'academique'
@@ -158,6 +161,7 @@ export default function App() {
       : [
           { key: 'dashboard', label: 'Tableau de bord', icon: <LayoutDashboard className="w-4 h-4" /> },
           { key: 'notes', label: 'Saisie des notes', icon: <ClipboardCheck className="w-4 h-4" /> },
+          { key: 'absences', label: 'Absences par cours', icon: <CalendarCheck2 className="w-4 h-4" /> },
           { key: 'bulletins', label: 'Moyennes & Bulletins', icon: <FileText className="w-4 h-4" /> },
           ...(user.role === 'ADMIN_ETABLISSEMENT'
             ? [
@@ -423,6 +427,14 @@ export default function App() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => setActiveNav('absences')}
+                      className="p-4 rounded-lg border border-slate-200 hover:border-teal-600 hover:bg-teal-50/30 text-left transition-colors"
+                    >
+                      <div className="font-semibold text-sm text-slate-900">Absences par cours</div>
+                      <div className="text-xs text-slate-500 mt-1">Faire l'appel en 1 clic par séance</div>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setActiveNav('bulletins')}
                       className="p-4 rounded-lg border border-slate-200 hover:border-teal-600 hover:bg-teal-50/30 text-left transition-colors"
                     >
@@ -457,8 +469,14 @@ export default function App() {
 
           {activeNav === 'notes' && <GradeEntryView />}
 
+          {activeNav === 'absences' && <CourseAttendanceView />}
+
           {activeNav === 'bulletins' && (
-            <ResultsBulletinsView user={user} classesProfPrincipal={classesProfPrincipal} />
+            <ResultsBulletinsView
+              user={user}
+              classesProfPrincipal={classesProfPrincipal}
+              defaultStyle={etablissement?.style_bulletin}
+            />
           )}
 
           {activeNav === 'eleves' && user.role === 'ADMIN_ETABLISSEMENT' && <StudentsTeachersView />}

@@ -28,10 +28,13 @@ export function initSchema(): void {
       code TEXT NOT NULL UNIQUE,
       statut TEXT NOT NULL DEFAULT 'ACTIF' CHECK (statut IN ('ACTIF', 'SUSPENDU')),
       logo TEXT DEFAULT '',
+      logo_secondaire TEXT DEFAULT '',
       cachet TEXT DEFAULT '',
       signature_chef TEXT DEFAULT '',
       nom_chef TEXT DEFAULT 'Le Chef d''Établissement',
       titre_chef TEXT DEFAULT 'Le Proviseur',
+      devise TEXT DEFAULT 'Discipline · Travail · Excellence',
+      tutelle TEXT DEFAULT 'Ministère de l''Éducation Nationale',
       adresse TEXT DEFAULT '',
       telephone TEXT DEFAULT '',
       email TEXT DEFAULT '',
@@ -41,8 +44,9 @@ export function initSchema(): void {
       calcul_moyenne_annuelle INTEGER NOT NULL DEFAULT 1,
       seuils_mentions_json TEXT NOT NULL DEFAULT '[{"min":16,"label":"Félicitations"},{"min":14,"label":"Encouragements"},{"min":12,"label":"Tableau d''honneur"},{"min":10,"label":"Passable"},{"min":8,"label":"Avertissement"},{"min":0,"label":"Blâme"}]',
       modele_bulletin_defaut TEXT NOT NULL DEFAULT 'LYCEE' CHECK (modele_bulletin_defaut IN ('COLLEGE', 'LYCEE')),
+      style_bulletin TEXT NOT NULL DEFAULT 'MODERNE' CHECK (style_bulletin IN ('CLASSIQUE', 'MODERNE', 'COMPACT', 'PRESTIGE')),
       couleur_bulletin TEXT NOT NULL DEFAULT '#0F766E',
-      options_bulletin_json TEXT NOT NULL DEFAULT '{"afficher_min_max":true,"afficher_enseignant":true,"afficher_moyenne_annuelle":true,"afficher_cachet":true,"afficher_rang_matiere":true}',
+      options_bulletin_json TEXT NOT NULL DEFAULT '{"afficher_min_max":true,"afficher_enseignant":true,"afficher_moyenne_annuelle":true,"afficher_cachet":true,"afficher_rang_matiere":true,"afficher_devoirs_compo":true,"afficher_moy_coeff":true,"afficher_absences":true,"afficher_filigrane_logo":false}',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -256,12 +260,55 @@ export function initSchema(): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS seance_cours (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      etablissement_id INTEGER NOT NULL REFERENCES etablissement(id) ON DELETE CASCADE,
+      classe_id INTEGER NOT NULL REFERENCES classe(id) ON DELETE CASCADE,
+      matiere_id INTEGER NOT NULL REFERENCES matiere(id) ON DELETE CASCADE,
+      periode_id INTEGER NOT NULL REFERENCES periode(id) ON DELETE CASCADE,
+      enseignant_id INTEGER REFERENCES utilisateur(id) ON DELETE SET NULL,
+      date_cours TEXT NOT NULL,
+      heure_debut TEXT DEFAULT '',
+      duree_heures REAL NOT NULL DEFAULT 2,
+      theme TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS absence_cours (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      etablissement_id INTEGER NOT NULL REFERENCES etablissement(id) ON DELETE CASCADE,
+      seance_id INTEGER NOT NULL REFERENCES seance_cours(id) ON DELETE CASCADE,
+      inscription_id INTEGER NOT NULL REFERENCES inscription(id) ON DELETE CASCADE,
+      statut TEXT NOT NULL DEFAULT 'PRESENT' CHECK (statut IN ('PRESENT', 'ABSENT_NJ', 'ABSENT_J', 'RETARD')),
+      duree_heures REAL NOT NULL DEFAULT 0,
+      commentaire TEXT DEFAULT '',
+      UNIQUE (seance_id, inscription_id)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_eleve_etab ON eleve(etablissement_id);
     CREATE INDEX IF NOT EXISTS idx_inscription_classe ON inscription(classe_id, annee_id);
     CREATE INDEX IF NOT EXISTS idx_eval_classe_periode ON evaluation(classe_id, periode_id);
     CREATE INDEX IF NOT EXISTS idx_note_eval ON note(evaluation_id);
     CREATE INDEX IF NOT EXISTS idx_audit_etab_date ON journal_audit(etablissement_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_seance_classe_mat_per ON seance_cours(classe_id, matiere_id, periode_id);
+    CREATE INDEX IF NOT EXISTS idx_absence_cours_insc ON absence_cours(inscription_id);
   `);
+
+  // Safe migrations for existing SQLite databases
+  const etabCols = db.prepare("PRAGMA table_info('etablissement')").all() as Array<{ name: string }>;
+  const colNames = new Set(etabCols.map((c) => c.name));
+  if (!colNames.has('logo_secondaire')) {
+    db.exec("ALTER TABLE etablissement ADD COLUMN logo_secondaire TEXT DEFAULT ''");
+  }
+  if (!colNames.has('devise')) {
+    db.exec("ALTER TABLE etablissement ADD COLUMN devise TEXT DEFAULT 'Discipline · Travail · Excellence'");
+  }
+  if (!colNames.has('tutelle')) {
+    db.exec("ALTER TABLE etablissement ADD COLUMN tutelle TEXT DEFAULT 'Ministère de l''Éducation Nationale'");
+  }
+  if (!colNames.has('style_bulletin')) {
+    db.exec("ALTER TABLE etablissement ADD COLUMN style_bulletin TEXT NOT NULL DEFAULT 'MODERNE'");
+  }
 }
 
 export function hashPassword(password: string): string {
