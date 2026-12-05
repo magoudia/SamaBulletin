@@ -11,83 +11,100 @@ Système de gestion des bulletins scolaires pour collèges et lycées privés du
 - Verrouillage des périodes et journal d'audit
 - Gestion des absences et séances de cours
 
-## Déploiement sur Render.com
+## Déploiement sur Fly.io
 
 ### Prérequis
 
-- Compte Render.com (gratuit)
+- Compte Fly.io (gratuit avec carte de crédit requise pour l'inscription)
+- CLI Fly.io installée
 - Repository GitHub (privé ou public)
-- Application Render installée sur GitHub
+
+### Installation de la CLI Fly.io
+
+```bash
+# Sur Windows avec PowerShell
+iwr https://fly.io/install.ps1 -useb | iex
+
+# Ou avec Chocolatey
+choco install flyctl
+```
 
 ### Étapes
 
-1. **Installer l'application Render sur GitHub**
-
-   - Allez sur [github.com/settings/installations](https://github.com/settings/installations)
-   - Cliquez sur "Render"
-   - Sélectionnez "All repositories" ou "Only select repositories"
-   - Sélectionnez `magoudia/SamaBulletin`
-   - Cliquez "Install"
-
-2. **Pousser le code sur GitHub**
+1. **Pousser le code sur GitHub**
 
    ```bash
    git add .
-   git commit -m "Configuration pour Render.com"
+   git commit -m "Configuration pour Fly.io"
    git push
    ```
 
-3. **Créer un service Web sur Render**
+2. **Se connecter à Fly.io**
 
-   - Allez sur [dashboard.render.com](https://dashboard.render.com)
-   - Cliquez sur "New +" → "Web Service"
-   - Cliquez sur "GitHub" pour connecter votre compte
-   - Sélectionnez le repository `magoudia/SamaBulletin`
-   - Render détectera automatiquement le fichier `render.yaml`
+   ```bash
+   flyctl auth login
+   ```
 
-4. **Configuration automatique (via render.yaml)**
+3. **Créer l'application**
 
-   Le fichier `render.yaml` configure :
-   - Build : `npm install && npm run build`
-   - Start : `npm start`
-   - Disque persistant de 1 Go pour SQLite
-   - Port : 10000
+   ```bash
+   flyctl launch
+   ```
 
-5. **Variables d'environnement**
+   - Sélectionnez ou créez une organisation
+   - Nommez l'application `samabulletin`
+   - Sélectionnez la région (ex: `iad` pour Virginie)
+   - Fly détectera automatiquement le fichier `fly.toml`
 
-   Ajoutez dans les Environment Variables du service Render :
-   - `NODE_ENV` = `production`
-   - `PORT` = `10000`
-   - `SESSION_SECRET` = (clé secrète pour JWT, optionnel - généré automatiquement si vide)
+4. **Créer le volume persistant pour SQLite**
 
-6. **Premier démarrage**
+   ```bash
+   flyctl volumes create data --size 1GB
+   ```
 
-   Au premier lancement, l'application détectera qu'il n'y a pas d'utilisateurs et affichera l'écran d'initialisation. Créez le compte super-administrateur.
+5. **Déployer**
 
-### Résolution des problèmes de connexion GitHub
+   ```bash
+   flyctl deploy
+   ```
 
-Si Render ne voit pas vos repositories :
+### Configuration automatique (via fly.toml)
 
-1. Vérifiez que l'application Render est installée sur GitHub
-2. Allez sur [dashboard.render.com](https://dashboard.render.com)
-3. Cliquez sur votre avatar → "Account Settings" → "Access Control"
-4. Déconnectez et reconnectez votre compte GitHub
-5. Revenez créer le Web Service
+Le fichier `fly.toml` configure :
+- Build : `heroku/builder:22`
+- Start : `npm start`
+- Volume persistant de 1 Go pour SQLite
+- Port : 3000
+- Auto-stop/start pour économiser les crédits
 
-### Limites du plan gratuit Render
+### Variables d'environnement
 
-- 750 heures/mois de temps d'exécution
-- 512 MB RAM
-- Disque persistant : 1 Go (suffisant pour SQLite)
-- Timeout : 15 secondes par requête
+Les variables sont déjà configurées dans `fly.toml` :
+- `NODE_ENV` = `production`
+- `PORT` = `3000`
+
+### Premier démarrage
+
+Au premier lancement, l'application détectera qu'il n'y a pas d'utilisateurs et affichera l'écran d'initialisation. Créez le compte super-administrateur.
+
+### Limites du plan gratuit Fly.io
+
+- 3 machines avec 256 MB RAM chacune
+- 160 Go de transfert de données par mois
+- 3 Go de stockage de volumes
+- Nécessite une carte de crédit pour s'inscrire (mais pas débitée si vous restez dans les limites)
+- Timeout : 1 heure par requête
 - Supporte les repositories privés GitHub
 
 ### Sauvegarde de la base de données
 
-La base de données SQLite est stockée sur le disque persistant de Render. Pour sauvegarder :
+La base de données SQLite est stockée dans le volume persistant Fly.io. Pour sauvegarder :
 
-1. Connectez-vous via SSH au service Render
-2. Copiez le fichier `/opt/render/project/data/samabulletin.sqlite`
+```bash
+# Copier le fichier depuis le volume
+flyctl ssh s6 -c "cp /data/samabulletin.sqlite /tmp/"
+flyctl s6 cp s6:/tmp/samabulletin.sqlite ./backup.sqlite
+```
 
 ## Développement local
 

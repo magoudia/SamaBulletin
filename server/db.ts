@@ -3,12 +3,14 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-// Utiliser le disque persistant de Render ou Railway si disponible, sinon le dossier local
+// Utiliser le disque persistant de Render, Railway ou Fly.io si disponible, sinon le dossier local
 const DATA_DIR = process.env.RENDER
   ? '/opt/render/project/data'
   : process.env.RAILWAY_VOLUME_ID
     ? '/app/data'
-    : path.resolve(process.cwd(), 'data');
+    : process.env.FLY_VM_ID
+      ? '/data'
+      : path.resolve(process.cwd(), 'data');
 const PDF_DIR = path.resolve(DATA_DIR, 'bulletins');
 
 if (!fs.existsSync(DATA_DIR)) {

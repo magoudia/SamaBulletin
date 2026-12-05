@@ -1,0 +1,24 @@
+app = "samabulletin"
+primary_region = "iad"
+
+[build]
+  builder = "heroku/builder:22"
+
+[env]
+  NODE_ENV = "production"
+  PORT = "3000"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = true
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+[[mounts]]
+  source = "data"
+  destination = "/data"
+
+[processes]
+  app = "npm start"
