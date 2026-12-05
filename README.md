@@ -16,11 +16,20 @@ Système de gestion des bulletins scolaires pour collèges et lycées privés du
 ### Prérequis
 
 - Compte Render.com (gratuit)
-- Repository Git (GitHub, GitLab, Bitbucket)
+- Repository GitHub (privé ou public)
+- Application Render installée sur GitHub
 
 ### Étapes
 
-1. **Pousser le code sur Git**
+1. **Installer l'application Render sur GitHub**
+
+   - Allez sur [github.com/settings/installations](https://github.com/settings/installations)
+   - Cliquez sur "Render"
+   - Sélectionnez "All repositories" ou "Only select repositories"
+   - Sélectionnez `magoudia/SamaBulletin`
+   - Cliquez "Install"
+
+2. **Pousser le code sur GitHub**
 
    ```bash
    git add .
@@ -28,14 +37,15 @@ Système de gestion des bulletins scolaires pour collèges et lycées privés du
    git push
    ```
 
-2. **Créer un service Web sur Render**
+3. **Créer un service Web sur Render**
 
    - Allez sur [dashboard.render.com](https://dashboard.render.com)
    - Cliquez sur "New +" → "Web Service"
-   - Connectez votre repository Git
+   - Cliquez sur "GitHub" pour connecter votre compte
+   - Sélectionnez le repository `magoudia/SamaBulletin`
    - Render détectera automatiquement le fichier `render.yaml`
 
-3. **Configuration automatique (via render.yaml)**
+4. **Configuration automatique (via render.yaml)**
 
    Le fichier `render.yaml` configure :
    - Build : `npm install && npm run build`
@@ -43,16 +53,26 @@ Système de gestion des bulletins scolaires pour collèges et lycées privés du
    - Disque persistant de 1 Go pour SQLite
    - Port : 10000
 
-4. **Variables d'environnement**
+5. **Variables d'environnement**
 
    Ajoutez dans les Environment Variables du service Render :
    - `NODE_ENV` = `production`
    - `PORT` = `10000`
    - `SESSION_SECRET` = (clé secrète pour JWT, optionnel - généré automatiquement si vide)
 
-5. **Premier démarrage**
+6. **Premier démarrage**
 
    Au premier lancement, l'application détectera qu'il n'y a pas d'utilisateurs et affichera l'écran d'initialisation. Créez le compte super-administrateur.
+
+### Résolution des problèmes de connexion GitHub
+
+Si Render ne voit pas vos repositories :
+
+1. Vérifiez que l'application Render est installée sur GitHub
+2. Allez sur [dashboard.render.com](https://dashboard.render.com)
+3. Cliquez sur votre avatar → "Account Settings" → "Access Control"
+4. Déconnectez et reconnectez votre compte GitHub
+5. Revenez créer le Web Service
 
 ### Limites du plan gratuit Render
 
@@ -60,6 +80,7 @@ Système de gestion des bulletins scolaires pour collèges et lycées privés du
 - 512 MB RAM
 - Disque persistant : 1 Go (suffisant pour SQLite)
 - Timeout : 15 secondes par requête
+- Supporte les repositories privés GitHub
 
 ### Sauvegarde de la base de données
 
